@@ -1,74 +1,264 @@
 package org.example;
 
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
 class TicketCalculatorTest {
 
-    @Test
-    void testZone1Adult() {
-        double result = TicketCalculator.calculateFare(1, TicketCalculator.TicketType.ADULT);
-        assertEquals(50.0, result, "Зона 1, взрослый билет должен стоить 50");
+    @Mock
+    private CardService cardService;
+
+    private TicketCalculator calculator;
+
+    private final String TEST_CARD_ID = "CARD-12345";
+
+    @BeforeEach
+    void setUp() {
+        calculator = new TicketCalculator(cardService);
     }
 
     @Test
-    void testZone1Child() {
-        double result = TicketCalculator.calculateFare(1, TicketCalculator.TicketType.CHILD);
-        assertEquals(25.0, result, "Зона 1, детский билет должен стоить 25 (50% скидка)");
+    @DisplayName("Должен корректно рассчитывать стоимость для взрослого билета в 1 зону")
+    void shouldCalculateAdultFareForZone1() {
+        double fare = TicketCalculator.calculateFare(1, TicketCalculator.TicketType.ADULT);
+        assertEquals(50.0, fare);
     }
 
     @Test
-    void testZone2Adult() {
-        double result = TicketCalculator.calculateFare(2, TicketCalculator.TicketType.ADULT);
-        assertEquals(75.0, result, "Зона 2, взрослый билет должен стоить 75");
+    @DisplayName("Должен корректно рассчитывать стоимость для детского билета в 2 зоны")
+    void shouldCalculateChildFareForZone2() {
+        double fare = TicketCalculator.calculateFare(2, TicketCalculator.TicketType.CHILD);
+        assertEquals(37.5, fare); // 75 * 0.5
+    }
+
+    @ParameterizedTest
+    @MethodSource("provideInvalidZones")
+    @DisplayName("Должен выбрасывать исключение при неверном количестве зон")
+    void shouldThrowExceptionForInvalidZones(int invalidZone) {
+        assertThrows(IllegalArgumentException.class,
+                () -> TicketCalculator.calculateFare(invalidZone, TicketCalculator.TicketType.ADULT));
+    }
+
+    private static Stream<Integer> provideInvalidZones() {
+        return Stream.of(0, 4, 5, -1, 100);
     }
 
     @Test
-    void testZone2Child() {
-        double result = TicketCalculator.calculateFare(2, TicketCalculator.TicketType.CHILD);
-        assertEquals(37.5, result, "Зона 2, детский билет должен стоить 37.5 (50% скидка)");
+    @DisplayName("Должен выбрасывать исключение при null типе билета")
+    void shouldThrowExceptionForNullTicketType() {
+        assertThrows(IllegalArgumentException.class,
+                () -> TicketCalculator.calculateFare(1, null));
     }
 
     @Test
-    void testZone3Adult() {
-        double result = TicketCalculator.calculateFare(3, TicketCalculator.TicketType.ADULT);
-        assertEquals(100.0, result, "Зона 3, взрослый билет должен стоить 100");
+    @DisplayName("Должен выбрасывать исключение при заблокированной карте")
+    void shouldThrowExceptionWhenCardBlocked() {
+        // Arrange
+        when(cardService.checkStatus(TEST_CARD_ID)).thenReturn(CardStatus.BLOCKED);
+
+        // Act & Assert
+        CardServiceException exception = assertThrows(CardServiceException.class,
+                () -> calculator.calculateFareWithCard(2, TicketCalculator.TicketType.ADULT, TEST_CARD_ID));
+
+        assertEquals("Карта заблокирована", exception.getMessage());
+
+        // Verify
+        verify(cardService, times(1)).checkStatus(TEST_CARD_ID);
+        verify(cardService, never()).getBalance(anyString());
+        verify(cardService, never()).withdraw(anyString(), anyDouble());
     }
 
     @Test
-    void testZone3Child() {
-        double result = TicketCalculator.calculateFare(3, TicketCalculator.TicketType.CHILD);
-        assertEquals(50.0, result, "Зона 3, детский билет должен стоить 50 (50% скидка)");
-    }
+    @DisplayName("Должен выбрасывать исключение при статусе InsufficientFunds")
+    void shouldThrowExceptionWhenCardHasInsufficientFundsStatus() {
+        // Arrange
+        when(cardService.checkStatus(TEST_CARD_ID)).thenReturn(CardStatus.INSUFFICIENT_FUNDS);
 
-    // Негативные тесты
-    @Test
-    void testInvalidZoneZero() {
-        Exception exception = assertThrows(IllegalArgumentException.class, () -> {
-            TicketCalculator.calculateFare(0, TicketCalculator.TicketType.ADULT);
-        });
-        assertTrue(exception.getMessage().contains("Количество зон должно быть 1, 2 или 3"));
-    }
+        // Act & Assert
+        CardServiceException exception = assertThrows(CardServiceException.class,
+                () -> calculator.calculateFareWithCard(2, TicketCalculator.TicketType.ADULT, TEST_CARD_ID));
 
-    @Test
-    void testInvalidZoneNegative() {
-        assertThrows(IllegalArgumentException.class, () -> {
-            TicketCalculator.calculateFare(-1, TicketCalculator.TicketType.ADULT);
-        });
+        assertEquals("Недостаточно средств на карте", exception.getMessage());
+
+        // Verify
+        verify(cardService, times(1)).checkStatus(TEST_CARD_ID);
+        verify(cardService, never()).getBalance(anyString());
+        verify(cardService, never()).withdraw(anyString(), anyDouble());
     }
 
     @Test
-    void testInvalidZoneLarge() {
-        assertThrows(IllegalArgumentException.class, () -> {
-            TicketCalculator.calculateFare(4, TicketCalculator.TicketType.ADULT);
-        });
+    @DisplayName("Должен выбрасывать исключение при недостаточном балансе для поездки")
+    void shouldThrowExceptionWhenBalanceTooLow() {
+        // Arrange
+        when(cardService.checkStatus(TEST_CARD_ID)).thenReturn(CardStatus.ACTIVE);
+        when(cardService.getBalance(TEST_CARD_ID)).thenReturn(50.0); // Баланс меньше стоимости поездки (75.0)
+
+        // Act & Assert
+        CardServiceException exception = assertThrows(CardServiceException.class,
+                () -> calculator.calculateFareWithCard(2, TicketCalculator.TicketType.ADULT, TEST_CARD_ID));
+
+        assertTrue(exception.getMessage().contains("Недостаточно средств для поездки"));
+
+        // Verify
+        verify(cardService, times(1)).checkStatus(TEST_CARD_ID);
+        verify(cardService, times(1)).getBalance(TEST_CARD_ID);
+        verify(cardService, never()).withdraw(anyString(), anyDouble());
     }
 
     @Test
-    void testNullTicketType() {
-        Exception exception = assertThrows(IllegalArgumentException.class, () -> {
-            TicketCalculator.calculateFare(1, null);
-        });
-        assertTrue(exception.getMessage().contains("Тип билета не может быть null"));
+    @DisplayName("Должен успешно списывать средства при активной карте и достаточном балансе")
+    void shouldSuccessfullyWithdrawWhenCardActiveAndBalanceSufficient() {
+        // Arrange
+        double expectedFare = 75.0;
+
+        when(cardService.checkStatus(TEST_CARD_ID)).thenReturn(CardStatus.ACTIVE);
+        when(cardService.getBalance(TEST_CARD_ID)).thenReturn(200.0);
+        doNothing().when(cardService).withdraw(TEST_CARD_ID, expectedFare);
+
+        // Act
+        double actualFare = calculator.calculateFareWithCard(
+                2, TicketCalculator.TicketType.ADULT, TEST_CARD_ID);
+
+        // Assert
+        assertEquals(expectedFare, actualFare);
+
+        // Verify
+        verify(cardService, times(1)).checkStatus(TEST_CARD_ID);
+        verify(cardService, times(1)).getBalance(TEST_CARD_ID);
+        verify(cardService, times(1)).withdraw(TEST_CARD_ID, expectedFare);
+    }
+
+    @Test
+    @DisplayName("Должен успешно списывать средства при точном балансе (граничное значение)")
+    void shouldSuccessfullyWithdrawWhenBalanceExactlyEqualsFare() {
+        // Arrange
+        double expectedFare = 50.0;
+
+        when(cardService.checkStatus(TEST_CARD_ID)).thenReturn(CardStatus.ACTIVE);
+        when(cardService.getBalance(TEST_CARD_ID)).thenReturn(50.0); // Точно равна стоимости
+        doNothing().when(cardService).withdraw(TEST_CARD_ID, expectedFare);
+
+        // Act
+        double actualFare = calculator.calculateFareWithCard(
+                1, TicketCalculator.TicketType.ADULT, TEST_CARD_ID);
+
+        // Assert
+        assertEquals(expectedFare, actualFare);
+
+        // Verify
+        verify(cardService, times(1)).withdraw(TEST_CARD_ID, expectedFare);
+    }
+
+    @Test
+    @DisplayName("Должен корректно обрабатывать детский билет с картой")
+    void shouldHandleChildTicketWithCard() {
+        // Arrange
+        double expectedFare = 37.5; // 75 * 0.5
+
+        when(cardService.checkStatus(TEST_CARD_ID)).thenReturn(CardStatus.ACTIVE);
+        when(cardService.getBalance(TEST_CARD_ID)).thenReturn(100.0);
+        doNothing().when(cardService).withdraw(TEST_CARD_ID, expectedFare);
+
+        // Act
+        double actualFare = calculator.calculateFareWithCard(
+                2, TicketCalculator.TicketType.CHILD, TEST_CARD_ID);
+
+        // Assert
+        assertEquals(expectedFare, actualFare);
+        verify(cardService).withdraw(TEST_CARD_ID, expectedFare);
+    }
+
+    @ParameterizedTest
+    @MethodSource("provideTestDataForDifferentZones")
+    @DisplayName("Должен корректно рассчитывать стоимость для разных зон с картой")
+    void shouldCalculateCorrectFareForDifferentZones(int zones, TicketCalculator.TicketType type, double expectedFare) {
+        // Arrange
+        when(cardService.checkStatus(TEST_CARD_ID)).thenReturn(CardStatus.ACTIVE);
+        when(cardService.getBalance(TEST_CARD_ID)).thenReturn(200.0);
+
+        // Act
+        double actualFare = calculator.calculateFareWithCard(zones, type, TEST_CARD_ID);
+
+        // Assert
+        assertEquals(expectedFare, actualFare);
+    }
+
+    private static Stream<Arguments> provideTestDataForDifferentZones() {
+        return Stream.of(
+                Arguments.of(1, TicketCalculator.TicketType.ADULT, 50.0),
+                Arguments.of(1, TicketCalculator.TicketType.CHILD, 25.0),
+                Arguments.of(2, TicketCalculator.TicketType.ADULT, 75.0),
+                Arguments.of(2, TicketCalculator.TicketType.CHILD, 37.5),
+                Arguments.of(3, TicketCalculator.TicketType.ADULT, 100.0),
+                Arguments.of(3, TicketCalculator.TicketType.CHILD, 50.0)
+        );
+    }
+
+    @Test
+    @DisplayName("Должен выбрасывать исключение при пустом ID карты")
+    void shouldThrowExceptionForEmptyCardId() {
+        assertThrows(IllegalArgumentException.class,
+                () -> calculator.calculateFareWithCard(1, TicketCalculator.TicketType.ADULT, ""));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> calculator.calculateFareWithCard(1, TicketCalculator.TicketType.ADULT, null));
+    }
+
+    @Test
+    @DisplayName("Должен обрабатывать исключения от CardService при проверке статуса")
+    void shouldHandleCardServiceExceptionOnStatusCheck() {
+        // Arrange
+        when(cardService.checkStatus(TEST_CARD_ID)).thenThrow(new RuntimeException("Connection error"));
+
+        // Act & Assert
+        CardServiceException exception = assertThrows(CardServiceException.class,
+                () -> calculator.calculateFareWithCard(1, TicketCalculator.TicketType.ADULT, TEST_CARD_ID));
+
+        assertTrue(exception.getMessage().contains("Ошибка при проверке статуса карты"));
+    }
+
+    @Test
+    @DisplayName("Должен обрабатывать исключения от CardService при получении баланса")
+    void shouldHandleCardServiceExceptionOnGetBalance() {
+        // Arrange
+        when(cardService.checkStatus(TEST_CARD_ID)).thenReturn(CardStatus.ACTIVE);
+        when(cardService.getBalance(TEST_CARD_ID)).thenThrow(new RuntimeException("Database error"));
+
+        // Act & Assert
+        CardServiceException exception = assertThrows(CardServiceException.class,
+                () -> calculator.calculateFareWithCard(1, TicketCalculator.TicketType.ADULT, TEST_CARD_ID));
+
+        assertTrue(exception.getMessage().contains("Ошибка при получении баланса"));
+    }
+
+    @Test
+    @DisplayName("Должен обрабатывать исключения от CardService при списании средств")
+    void shouldHandleCardServiceExceptionOnWithdraw() {
+        // Arrange
+        when(cardService.checkStatus(TEST_CARD_ID)).thenReturn(CardStatus.ACTIVE);
+        when(cardService.getBalance(TEST_CARD_ID)).thenReturn(200.0);
+        doThrow(new RuntimeException("Payment gateway error"))
+                .when(cardService).withdraw(anyString(), anyDouble());
+
+        // Act & Assert
+        CardServiceException exception = assertThrows(CardServiceException.class,
+                () -> calculator.calculateFareWithCard(1, TicketCalculator.TicketType.ADULT, TEST_CARD_ID));
+
+        assertTrue(exception.getMessage().contains("Ошибка при списании средств"));
     }
 }
